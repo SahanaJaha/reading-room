@@ -1,7 +1,7 @@
 // Demo store: same interface as the Firebase store, saved in this browser's localStorage.
 import { STARTER } from './seed.js';
 
-const KEY = 'reading-room-demo-v1';
+const KEY = 'reading-room-demo-v2';
 const rid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
 
 function fresh() {

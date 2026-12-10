@@ -3,8 +3,9 @@ import { STARTER } from './seed.js';
 import { coverSrc, search as olSearch, enrich } from './lookup.js';
 
 /* ---------------- constants ---------------- */
-const GENRES = ['Fantasy', 'Science fiction', 'Thriller & mystery', 'Literary fiction', 'Classics', 'Young adult', "Children's", 'Romance', 'Horror', 'Poetry', 'Mythology', 'History', 'Biography & memoir', 'Philosophy & spirituality', 'Science & maths', 'Non-fiction', 'Humour'];
-const LEATHER = { Fantasy: '#3d2347', 'Science fiction': '#1d3150', 'Thriller & mystery': '#2b2420', 'Literary fiction': '#4a2a18', Classics: '#5e1a22', 'Young adult': '#5a2340', "Children's": '#6e4314', Romance: '#6a2232', Horror: '#1f2a1f', Poetry: '#2a3b4f', Mythology: '#5b3415', History: '#4f3a1c', 'Biography & memoir': '#3f3324', 'Philosophy & spirituality': '#36284f', 'Science & maths': '#1f3d3d', 'Non-fiction': '#33393f', Humour: '#6b5418' };
+const GENRES = ['Fantasy', 'Science fiction', 'Thriller & mystery', 'Literary fiction', 'Historical fiction', 'Classics', 'Young adult', "Children's", 'Romance', 'Horror', 'Poetry', 'Plays', 'Mythology', 'History', 'Biography & memoir', 'Philosophy & spirituality', 'Science & maths', 'Self-help', 'Non-fiction', 'Humour'];
+const LEATHER = { Fantasy: '#3d2347', 'Science fiction': '#1d3150', 'Thriller & mystery': '#2b2420', 'Literary fiction': '#4a2a18', Classics: '#5e1a22', 'Young adult': '#5a2340', "Children's": '#6e4314', Romance: '#6a2232', Horror: '#1f2a1f', Poetry: '#2a3b4f', Mythology: '#5b3415', History: '#4f3a1c', 'Biography & memoir': '#3f3324', 'Philosophy & spirituality': '#36284f', 'Science & maths': '#1f3d3d', 'Non-fiction': '#33393f', Humour: '#6b5418', 'Historical fiction': '#4b2f2a', Plays: '#3a2f4a', 'Self-help': '#2f4a3a' };
+const LEATHERS = ['#5e1a22', '#1d3150', '#3d2347', '#1f3d3d', '#4a2a18', '#2b3a1f', '#5b3415', '#26304a', '#4f1f36', '#3a3020'];
 const SHELVES = [['reading', 'Reading', 'Currently reading'], ['want', 'Want to Read', 'Want to read'], ['read', 'Read', 'Read']];
 const SHELF_NAME = Object.fromEntries(SHELVES.map(([k, l]) => [k, l]));
 const FMT = { print: 'Print', ebook: 'Ebook', audio: 'Audiobook' };
@@ -18,6 +19,7 @@ const S = {
   ready: false, authed: false, denied: false, error: '', user: null,
   books: [], readers: {}, entries: {}, comments: [],
   view: 'shelves', who: null, open: null, q: '', genre: 'All', fmt: 'all', sort: 'added', limit: 120, synFull: false,
+  series: '', layout: (() => { try { return localStorage.getItem('rr-layout') || 'covers'; } catch { return 'covers'; } })(),
 };
 let IDX = { byBook: {}, cBy: {}, map: new Map() };
 let store = null;
@@ -55,9 +57,41 @@ function toast(msg) {
 const errMsg = (e) => (e?.code === 'permission-denied' ? 'You don’t have permission to change that.' : e?.message || 'Something went wrong.');
 const run = async (p, ok) => { try { await p; if (ok) toast(ok); } catch (e) { toast(errMsg(e)); } };
 
+const hash = (t) => { let h = 7; for (const c of String(t || '')) h = (h * 31 + c.charCodeAt(0)) | 0; return Math.abs(h); };
+// Books in a series share one binding colour so a set looks like a set.
+const leather = (b) => (b.series ? LEATHERS[hash(b.series.toLowerCase()) % LEATHERS.length] : LEATHER[(b.genres || [])[0]] || LEATHERS[hash(b.title) % LEATHERS.length]);
+const seriesNum = (b) => { const n = parseFloat(b.seriesNo); return Number.isFinite(n) ? n : /prequel/i.test(b.seriesNo || '') ? 0 : 99; };
+const bySeries = (a, b) => seriesNum(a) - seriesNum(b) || sortTitle(a.title).localeCompare(sortTitle(b.title));
+const missingStarter = () => STARTER.filter((b) => !isDup(b.title, b.author));
+
+// A book seen from the side: width from its page count, height varied a little, gilt title down the spine.
+function spine(b, extra = '') {
+  const p = b.pages || 320;
+  const w = Math.round(Math.max(26, Math.min(60, 16 + p / 18)));
+  const h = 168 + (hash(b.title) % 36);
+  const l = (0.82 + (hash(b.title + 'l') % 40) / 100).toFixed(2);
+  const sur = String(b.author || '').split('&')[0].trim().split(' ').pop();
+  return `<button class="spine ${S.open === b.id ? 'sel' : ''}" data-open="${esc(b.id)}" style="--c:${leather(b)};--w:${w}px;--h:${h}px;--l:${l}" title="${esc(b.title)} · ${esc(b.author)}">${extra}<span class="sp-t">${esc(b.title)}</span><span class="sp-a">${esc(sur)}</span></button>`;
+}
+function layoutSwitch() {
+  return `<span class="seg2" role="group" aria-label="Show books as">${[['covers', 'Covers'], ['spines', 'Spines']].map(([k, l]) => `<button class="${S.layout === k ? 'on' : ''}" data-act="layout" data-v="${k}" aria-pressed="${S.layout === k}">${l}</button>`).join('')}</span>`;
+}
+// Keep series together: each series sits where its first member falls, in reading order.
+function groupSeries(list) {
+  const out = [], done = new Set();
+  for (const b of list) {
+    const k = (b.series || '').trim().toLowerCase();
+    if (!k) { out.push(b); continue; }
+    if (done.has(k)) continue;
+    done.add(k);
+    out.push(...list.filter((x) => (x.series || '').trim().toLowerCase() === k).sort(bySeries));
+  }
+  return out;
+}
+
 function cover(b, size = 'M') {
   const src = coverSrc(b, size);
-  return `<span class="cov${src ? ' has-img' : ''}" style="--c:${LEATHER[(b.genres || [])[0]] || '#4a1a20'}">${src ? `<img src="${esc(src)}" alt="" loading="lazy" onerror="this.parentNode.classList.remove('has-img');this.remove()">` : ''}<span class="ct">${esc(b.title)}</span><span class="ca">${esc(b.author)}</span></span>`;
+  return `<span class="cov${src ? ' has-img' : ''}" style="--c:${leather(b)}">${src ? `<img src="${esc(src)}" alt="" loading="lazy" onerror="this.parentNode.classList.remove('has-img');this.remove()">` : ''}<span class="ct">${esc(b.title)}</span><span class="ca">${esc(b.author)}</span></span>`;
 }
 function matches(b, q) {
   if (!q) return true;
@@ -69,7 +103,14 @@ function shelf(uid, status) {
   return Object.values(S.entries)
     .filter((e) => e.uid === uid && e.status === status && IDX.map.has(e.bookId))
     .sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0))
-    .map((e) => ({ b: book(e.bookId), e }));
+    .map((e) => ({ b: book(e.bookId), e }))
+    .reduce((acc, x, _, all) => {
+      const k = (x.b.series || '').trim().toLowerCase();
+      if (!k) acc.push(x);
+      else if (!acc.some((y) => (y.b.series || '').trim().toLowerCase() === k))
+        acc.push(...all.filter((y) => (y.b.series || '').trim().toLowerCase() === k).sort((p, q) => bySeries(p.b, q.b)));
+      return acc;
+    }, []);
 }
 
 /* ---------------- rendering ---------------- */
@@ -149,17 +190,18 @@ function vShelves() {
   }).join('');
   const empty = !S.books.length;
   const head = `<section class="band tight"><div class="cart slim"><h1>${isMe ? 'My Bookcase' : esc(poss(name)) + ' Bookcase'}</h1>${FLEUR}
-    <p>${empty ? 'The catalogue is empty. Start with the books from the shelf photo, or add your own.' : isMe ? 'Choose what to read next from the ' + S.books.length + ' books already in the house.' : 'What ' + esc(name) + ' is reading, hoping to read, and has finished.'}</p>
-    ${empty ? '<div class="plaques"><button class="btn" data-act="starter">Load the 47 books from the shelf photo</button><button class="ghost" data-act="add">Add a book</button></div>'
-      : `<div class="plaques">${plaques}${isMe ? '<button class="btn" data-act="picker" data-v="want">Find a book in the house</button>' : ''}</div>`}
+    <p>${empty ? 'The catalogue is empty. Start with the family book list, or add your own.' : isMe ? 'Choose what to read next from the ' + S.books.length + ' books already in the house.' : 'What ' + esc(name) + ' is reading, hoping to read, and has finished.'}</p>
+    ${empty ? '<div class="plaques"><button class="btn" data-act="starter">Load the ' + STARTER.length + ' books from our book list</button><button class="ghost" data-act="add">Add a book</button></div>'
+      : `<div class="plaques">${plaques}</div><div class="plaques">${layoutSwitch()}${isMe ? '<button class="btn" data-act="picker" data-v="want">Find a book in the house</button>' : ''}${missingStarter().length ? `<button class="ghost" data-act="starter">Import ${missingStarter().length} books from our book list</button>` : ''}</div>`}
   </div></section>`;
   const widths = { reading: 150, want: 128, read: 116 };
   const tiers = SHELVES.map(([k, l]) => {
     const L = shelf(who, k);
-    const items = L.map(({ b, e }) => stand(b, e, widths[k], k)).join('');
-    const slot = isMe ? `<button class="slot" style="--w:${widths[k]}px" data-act="picker" data-v="${k}"><span>+</span>${k === 'reading' ? 'Start a book' : 'Shelve a book'}</button>` : '';
+    const sp = S.layout === 'spines';
+    const items = L.map(({ b, e }) => (sp ? spine(b, k === 'reading' && b.pages ? `<i class="mark-r" style="--p:${Math.min(100, Math.round(((e.progress || 0) / b.pages) * 100))}%"></i>` : k === 'read' && e.rating ? `<i class="mark-s">${'★'.repeat(e.rating)}</i>` : '') : stand(b, e, widths[k], k))).join('');
+    const slot = isMe ? (sp ? `<button class="slot sps" data-act="picker" data-v="${k}" aria-label="Shelve a book on ${l}"><span>+</span></button>` : `<button class="slot" style="--w:${widths[k]}px" data-act="picker" data-v="${k}"><span>+</span>${k === 'reading' ? 'Start a book' : 'Shelve a book'}</button>`) : '';
     const none = !L.length ? `<p class="empty">${isMe ? { reading: 'Nothing open at the moment.', want: 'Pick the books you mean to get to.', read: 'Finished books gather here, with your stars.' }[k] : 'Nothing on this shelf yet.'}</p>` : '';
-    return `<div class="tier"><div class="row">${items}${slot}${none}</div><div class="plank"><span class="plate"><b>${l}</b><small>${L.length}</small></span></div></div>`;
+    return `<div class="tier ${sp ? 'sp' : ''}"><div class="row">${items}${slot}${none}</div><div class="plank"><span class="plate"><b>${l}</b><small>${L.length}</small></span></div></div>`;
   }).join('');
   return head + `<div class="wrap"><main><div class="case"><div class="cornice">${CREST}</div>${tiers}</div>${isMe && !empty ? suggestions() : ''}</main>${aside()}</div>`;
 }
@@ -196,13 +238,19 @@ function filtered() {
   }[S.sort];
   return L.sort(by);
 }
-function gridCard(b) {
+function gridCard(b, note = '') {
   const e = ent(me(), b.id);
   const avg = familyAvg(b.id);
   const fm = Object.keys(FMT).filter((f) => b.formats?.[f]).map((f) => `<span class="fmt">${FMT[f]}</span>`).join('');
   return `<button class="bk ${S.open === b.id ? 'sel' : ''}" data-open="${esc(b.id)}">${e?.status ? `<span class="ribbon">${SHELF_NAME[e.status]}</span>` : ''}${cover(b)}
     <span class="tt">${esc(b.title)}</span><span class="au">${esc(b.author)}</span>
-    <span class="meta">${b.pages ? `<span>${b.pages} pp</span>` : ''}${fm}${avg ? `<span>★ ${avg.toFixed(1)}</span>` : ''}</span></button>`;
+    <span class="meta">${note ? `<span class="fmt">${esc(note)}</span>` : ''}${b.pages ? `<span>${b.pages} pp</span>` : ''}${fm}${avg ? `<span>★ ${avg.toFixed(1)}</span>` : ''}</span></button>`;
+}
+function bundleCard(name, bs) {
+  const read = bs.filter((b) => ent(me(), b.id)?.status === 'read').length;
+  return `<button class="bk bundle" data-act="series" data-v="${esc(name)}"><span class="stack">${bs.slice(0, 3).map((b, i) => `<span class="sl" style="--i:${i}">${cover(b)}</span>`).join('')}</span>
+    <span class="tt">${esc(name)}</span><span class="au">${esc(bs[0].author)}</span>
+    <span class="meta"><span class="fmt">${bs.length} books</span>${read ? `<span>${read} read</span>` : ''}</span></button>`;
 }
 function vCatalogue() {
   const L = filtered();
@@ -212,13 +260,43 @@ function vCatalogue() {
   const tabs = ['All', ...gs].map((g) => `<button class="${S.genre === g ? 'on' : ''}" data-act="genre" data-v="${esc(g)}">${esc(g)}<small>${g === 'All' ? S.books.length : counts[g]}</small></button>`).join('');
   const fm = [['all', 'All formats'], ...Object.entries(FMT)].map(([k, l]) => `<button class="pill ${S.fmt === k ? 'on' : ''}" data-act="fmt" data-v="${k}">${l}</button>`).join('');
   const sorts = [['added', 'Recently added'], ['title', 'Title'], ['author', 'Author surname'], ['series', 'Series order'], ['rating', 'Family rating'], ['pages', 'Shortest first']];
-  return `<section class="band"><div class="cart"><h1>The Catalogue</h1>${FLEUR}<p>${S.books.length} books across print, ebook and audio.</p>
-    <form class="search" data-form="search" role="search"><input id="q" data-keep type="search" placeholder="Title, author, series, or #tag" value="${esc(S.q)}" aria-label="Search the catalogue" autocomplete="off"><button class="btn">Search</button></form></div></section>
-    <div class="wrap"><main><div class="tabs" role="tablist" aria-label="Genres">${tabs}</div>
+  const head = `<section class="band"><div class="cart"><h1>The Catalogue</h1>${FLEUR}<p>${S.books.length} books across print, ebook and audio.</p>
+    <form class="search" data-form="search" role="search"><input id="q" data-keep type="search" placeholder="Title, author, series, or #tag" value="${esc(S.q)}" aria-label="Search the catalogue" autocomplete="off"><button class="btn">Search</button></form></div></section>`;
+  let body;
+  if (S.series) {
+    const key = S.series.toLowerCase();
+    const bs = S.books.filter((b) => (b.series || '').trim().toLowerCase() === key).sort(bySeries);
+    const read = bs.filter((b) => ent(me(), b.id)?.status === 'read').length;
+    const pages = bs.reduce((a, b) => a + (b.pages || 0), 0);
+    body = `<div class="serhead"><button class="ghost" data-act="unseries">← All books</button><div><h2>${esc(S.series)}</h2><p>${bs.length} books${bs[0] ? ' by ' + esc(bs[0].author) : ''}${pages ? ' · ' + pages.toLocaleString() + ' pages in all' : ''} · you’ve read ${read} of ${bs.length}</p></div>${layoutSwitch()}</div>
+      ${S.layout === 'spines' ? `<div class="spines">${bs.map((b) => `<span class="cell">${spine(b)}</span>`).join('')}</div>`
+        : `<div class="grid">${bs.map((b) => gridCard(b, b.seriesNo ? 'Book ' + b.seriesNo : '')).join('')}</div>`}`;
+  } else {
+    // With no search, each series collapses into one bundle (covers) or stands together (spines).
+    const bundle = !S.q.trim();
+    const items = [];
+    if (bundle) {
+      const seen = new Set();
+      for (const b of L) {
+        const k = (b.series || '').trim().toLowerCase();
+        const mates = k ? L.filter((x) => (x.series || '').trim().toLowerCase() === k) : [];
+        if (mates.length < 2) { items.push(b); continue; }
+        if (seen.has(k)) continue;
+        seen.add(k);
+        items.push({ name: b.series.trim(), books: mates.sort(bySeries) });
+      }
+    } else items.push(...L);
+    const shown = items.slice(0, S.limit);
+    const flat = (it) => (it.books ? it.books : [it]);
+    body = `<div class="tabs" role="tablist" aria-label="Genres">${tabs}</div>
     <div class="bar"><span>${L.length === S.books.length ? 'All ' + L.length + ' books' : L.length + ' of ' + S.books.length + ' books'}</span>
-      <span class="r">${fm}<select id="sort" aria-label="Sort">${sorts.map(([k, l]) => `<option value="${k}" ${S.sort === k ? 'selected' : ''}>${l}</option>`).join('')}</select></span></div>
-    ${L.length ? `<div class="grid">${L.slice(0, S.limit).map(gridCard).join('')}</div>` : '<p class="nores">No books match. Try fewer words, another genre, or <button class="link" data-act="add">add the book</button>.</p>'}
-    ${L.length > S.limit ? `<button class="ghost more" data-act="more">Show ${Math.min(120, L.length - S.limit)} more</button>` : ''}</main>${aside()}</div>`;
+      <span class="r">${layoutSwitch()}${fm}<select id="sort" aria-label="Sort">${sorts.map(([k, l]) => `<option value="${k}" ${S.sort === k ? 'selected' : ''}>${l}</option>`).join('')}</select></span></div>
+    ${!L.length ? '<p class="nores">No books match. Try fewer words, another genre, or <button class="link" data-act="add">add the book</button>.</p>'
+      : S.layout === 'spines' ? `<div class="spines">${shown.flatMap(flat).map((b) => `<span class="cell">${spine(b)}</span>`).join('')}</div>`
+      : `<div class="grid">${shown.map((it) => (it.books ? bundleCard(it.name, it.books) : gridCard(it))).join('')}</div>`}
+    ${items.length > S.limit ? `<button class="ghost more" data-act="more">Show ${Math.min(120, items.length - S.limit)} more</button>` : ''}`;
+  }
+  return head + `<div class="wrap"><main>${body}</main>${aside()}</div>`;
 }
 
 /* ----- the catalogue card ----- */
@@ -243,9 +321,9 @@ function bookCard(b) {
   const cms = (IDX.cBy[id] || []).sort((a, z) => (a.at || 0) - (z.at || 0));
   const rows = [
     ['Pages', b.pages || ''], ['Published', b.year || ''],
-    ['Series', b.series ? b.series + (b.seriesNo ? ', no. ' + b.seriesNo : '') : ''],
-    ['Genre', (b.genres || []).join(', ')], ['Kept', b.location || ''], ['ISBN', b.isbn || ''],
+    ['Genre', (b.genres || []).join(', ')], ['Copies', (b.copies || 1) > 1 ? b.copies : ''], ['Kept', b.location || ''], ['ISBN', b.isbn || ''],
   ].filter(([, v]) => v);
+  const ser = b.series ? `<dt>Series</dt><dd><button class="link" data-act="series" data-v="${esc(b.series.trim())}">${esc(b.series)}${b.seriesNo ? ', ' + (/^\d/.test(b.seriesNo) ? 'no. ' : '') + esc(b.seriesNo) : ''}</button></dd>` : '';
   const syn = b.synopsis
     ? `<div class="syn ${S.synFull ? '' : 'clip'}">${esc(b.synopsis)}</div>${b.synopsis.length > 380 ? `<button class="link" data-act="syn">${S.synFull ? 'Show less' : 'Read the whole synopsis'}</button>` : ''}`
     : !b.enrichedAt ? '<p class="syn"><i>Looking up the synopsis…</i></p>'
@@ -253,7 +331,7 @@ function bookCard(b) {
   return `<button class="x" data-act="close" aria-label="Close">×</button>
   <div class="top">${cover(b, 'L')}<div><h2>${esc(b.title)}</h2><div class="by">${esc(b.author)}</div>
     ${avg ? `<div class="rs" style="color:var(--rubric);margin-top:6px">${stars(Math.round(avg))} <small style="color:#7d6c55">${avg.toFixed(1)} from the family</small></div>` : ''}
-    <dl>${rows.map(([k, v]) => `<dt>${k}</dt><dd>${esc(v)}</dd>`).join('')}</dl></div></div>
+    <dl>${rows.map(([k, v]) => `<dt>${k}</dt><dd>${esc(v)}</dd>`).join('')}${ser}</dl></div></div>
   <div class="fmts">${Object.entries(FMT).map(([k, l]) => `<span class="${b.formats?.[k] ? 'on' : ''}">${l}</span>`).join('')}</div>
   ${b.lentTo ? `<div class="lent">Lent to ${esc(b.lentTo)}</div>` : ''}
   <div class="rub">Synopsis</div>${syn}
@@ -298,7 +376,6 @@ function vLent() {
 /* ----- tools ----- */
 function vTools() {
   const missing = S.books.filter((b) => !b.synopsis || !(b.coverId || b.coverUrl) || !b.pages).length;
-  const hasStarter = S.books.some((b) => (b.tags || []).includes('shelf photo'));
   return `<section class="band"><div class="cart"><h1>Library Tools</h1>${FLEUR}<p>Add new arrivals, fill in missing details and keep a backup.</p></div></section>
   <div class="wrap full"><div class="tools">
     <div class="panel"><h2>Add a book</h2><p>Search Open Library by title, author or ISBN and the cover, page count and synopsis come with it.</p><button class="btn" data-act="add">Add a book</button></div>
@@ -307,7 +384,7 @@ function vTools() {
     <div class="panel"><h2>Covers, pages &amp; synopses</h2><p>${missing ? missing + ' books are missing a cover, page count or synopsis.' : 'Every book has its cover, page count and synopsis.'} New books are looked up automatically.</p>
       <div class="r"><button class="ghost" data-act="enrichall" ${missing ? '' : 'disabled'}>Look them up now</button><span id="enrichst" class="warn"></span></div></div>
     <div class="panel"><h2>Back up the catalogue</h2><p>Download every book, with each reader’s shelf and rating, as a spreadsheet file.</p><button class="ghost" data-act="csv">Download CSV</button></div>
-    ${hasStarter ? '' : '<div class="panel"><h2>Starter shelf</h2><p>Add the 47 books from the first shelf photo.</p><button class="ghost" data-act="starter">Load starter books</button></div>'}
+    ${missingStarter().length ? `<div class="panel"><h2>Family book list</h2><p>${missingStarter().length} books from the family book list aren’t in the catalogue yet. Books already here are skipped.</p><button class="ghost" data-act="starter">Import them</button></div>` : ''}
     <div class="panel"><h2>Readers</h2><p>${readers().map((r) => esc(r.label)).join(', ') || 'No readers yet'}. ${store.mode === 'demo' ? 'This is demo mode, so data stays in this browser. Follow the README to connect Firebase so the family can sign in.' : 'Each reader signs in with their own Google account and can only change their own shelves, reviews and comments.'}</p>
       <div class="r"><button class="ghost" data-act="profile">Edit my name &amp; colour</button>${store.mode === 'firebase' ? '<button class="ghost" data-act="signout">Sign out</button>' : '<button class="ghost" data-act="demoreset">Reset demo</button>'}</div></div>
   </div></div>`;
@@ -359,7 +436,8 @@ function bookForm(b = {}) {
     <fieldset><legend>Genres</legend><div class="chk">${GENRES.map((x) => `<label><input type="checkbox" name="genre" value="${esc(x)}" ${g.has(x) ? 'checked' : ''}>${esc(x)}</label>`).join('')}</div>
       <input name="genresExtra" placeholder="Other genres, separated by commas" value="${esc(extra)}" style="margin-top:8px"></fieldset>
     <label>Synopsis<textarea name="synopsis" rows="5">${esc(b.synopsis || '')}</textarea></label>
-    <div class="three"><label>Pages<input name="pages" inputmode="numeric" value="${esc(b.pages || '')}"></label><label>First published<input name="year" inputmode="numeric" value="${esc(b.year || '')}"></label><label>ISBN<input name="isbn" value="${esc(b.isbn || '')}"></label></div>
+    <div class="three"><label>Pages<input name="pages" inputmode="numeric" value="${esc(b.pages || '')}"></label><label>First published<input name="year" inputmode="numeric" value="${esc(b.year || '')}"></label><label>Copies<input name="copies" inputmode="numeric" value="${esc(b.copies || 1)}"></label></div>
+    <label>ISBN<input name="isbn" value="${esc(b.isbn || '')}"></label>
     <label>Tags<input name="tags" placeholder="signed, school reading, gift from Nani" value="${esc((b.tags || []).join(', '))}"></label>
     <div class="two"><label>Where it’s kept<input name="location" placeholder="Study bookcase, shelf 2 · Dad’s Kindle" value="${esc(b.location || '')}"></label><label>Lent to<input name="lentTo" placeholder="At home" value="${esc(b.lentTo || '')}"></label></div>
     <label>Cover image link (optional, https)<input name="coverUrl" value="${esc(b.coverUrl || '')}"></label>
@@ -407,7 +485,7 @@ function readBookForm(form) {
   return clean({
     title: s('title'), author: s('author'), series: s('series'), seriesNo: s('seriesNo'),
     formats: Object.fromEntries(Object.keys(FMT).map((k) => [k, fd.get('fmt_' + k) === 'on'])),
-    genres: [...new Set(genres)], synopsis: s('synopsis').slice(0, 4000), pages: n('pages'), year: n('year'), isbn: s('isbn'),
+    genres: [...new Set(genres)], synopsis: s('synopsis').slice(0, 4000), pages: n('pages'), year: n('year'), isbn: s('isbn'), copies: Math.max(1, n('copies')),
     tags: [...new Set(s('tags').split(',').map((x) => x.trim().replace(/^#/, '')).filter(Boolean))],
     location: s('location'), lentTo: s('lentTo'), coverUrl: /^https:\/\//.test(coverUrl) ? coverUrl : '',
     olKey: s('olKey'), coverId: n('coverId'),
@@ -486,9 +564,12 @@ async function act(name, el) {
     case 'profile': return profileModal(false);
     case 'close': S.open = null; return render();
     case 'who': S.who = el.dataset.id; S.open = null; return render();
-    case 'genre': S.genre = el.dataset.v; S.limit = 120; return render();
+    case 'genre': S.genre = el.dataset.v; S.series = ''; S.limit = 120; return render();
     case 'fmt': S.fmt = el.dataset.v; S.limit = 120; return render();
     case 'more': S.limit += 120; return render();
+    case 'series': S.series = el.dataset.v; if (S.view !== 'catalogue') location.hash = '#catalogue'; else { render(); scrollTo(0, 0); } return;
+    case 'unseries': S.series = ''; return render();
+    case 'layout': S.layout = el.dataset.v; try { localStorage.setItem('rr-layout', S.layout); } catch {} return render();
     case 'syn': S.synFull = !S.synFull; return render();
     case 'picker': return picker(el.dataset.v || 'want');
     case 'mclose': return closeModal();
@@ -520,8 +601,9 @@ async function act(name, el) {
     case 'enrichall': tried.clear(); return enrichLoop(true);
     case 'csv': return downloadCSV();
     case 'starter': {
-      const list = STARTER.filter((b) => !isDup(b.title, b.author));
-      await run(store.addMany(list), list.length + ' books added from the shelf photo.');
+      const list = missingStarter();
+      if (!list.length) return toast('Every book on the list is already catalogued.');
+      await run(store.addMany(list), list.length + ' books added from the book list. Covers and synopses will follow.');
       return;
     }
     case 'demoreset': return confirmModal('Reset the demo to its starting books? Changes made in this browser will be lost.', 'Reset', () => { S.open = null; store.reset(); });
@@ -563,7 +645,7 @@ async function pickHit(i) {
 
 async function submit(kind, form) {
   const id = S.open;
-  if (kind === 'search') { S.q = $('#q').value; return render(); }
+  if (kind === 'search') { S.q = $('#q').value; S.series = ''; return render(); }
   if (kind === 'review') {
     const v = form.querySelector('textarea').value.trim().slice(0, 5000);
     return run(store.saveEntry(id, { review: v, reviewedAt: v ? Date.now() : 0 }), v ? 'Review saved.' : 'Review removed.');
@@ -635,7 +717,7 @@ document.addEventListener('submit', (ev) => {
 });
 let qT;
 document.addEventListener('input', (ev) => {
-  if (ev.target.id === 'q') { clearTimeout(qT); qT = setTimeout(() => { S.q = ev.target.value; S.limit = 120; render(); }, 140); }
+  if (ev.target.id === 'q') { clearTimeout(qT); qT = setTimeout(() => { S.q = ev.target.value; S.series = ''; S.limit = 120; render(); }, 140); }
   if (ev.target.id === 'pkq') { PK.q = ev.target.value; $('#pkres').innerHTML = pickerList(); }
 });
 document.addEventListener('change', (ev) => {
@@ -673,7 +755,7 @@ function onState(st) {
 (async () => {
   S.view = VIEWS.includes(location.hash.slice(1)) ? location.hash.slice(1) : 'shelves';
   try {
-    if (CONFIG.firebase) {
+    if (CONFIG.firebase && !/[?&]demo\b/.test(location.search)) {
       const { createStore } = await import('./store-firebase.js');
       store = await createStore(CONFIG.firebase, onState);
     } else {
