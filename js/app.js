@@ -10,7 +10,7 @@ const SHELVES = [['reading', 'Reading', 'Currently reading'], ['want', 'Want to 
 const SHELF_NAME = Object.fromEntries(SHELVES.map(([k, l]) => [k, l]));
 const FMT = { print: 'Print', ebook: 'Ebook', audio: 'Audiobook' };
 const COLOURS = ['#3f7a96', '#a8476b', '#b8892e', '#5b7f3a', '#7056a8', '#9a4a2a'];
-const VIEWS = ['shelves', 'catalogue', 'reviews', 'lent', 'tools'];
+const VIEWS = ['shelves', 'catalogue', 'stats', 'reviews', 'lent', 'tools'];
 const FLEUR = '<svg class="fleur" viewBox="0 0 220 18" aria-hidden="true"><g fill="none" stroke="currentColor"><path d="M0 9h84M136 9h84"/><path d="M84 9c7-7 12-7 16 0-4 7-9 7-16 0zM136 9c-7-7-12-7-16 0 4 7 9 7 16 0z"/><path d="M110 1.5c-5 0-8.5 3.4-8.5 7.5s3.5 7.5 8.5 7.5 8.5-3.4 8.5-7.5-3.5-7.5-8.5-7.5z"/></g><circle cx="110" cy="9" r="2.4" fill="currentColor"/><circle cx="2" cy="9" r="1.6" fill="currentColor"/><circle cx="218" cy="9" r="1.6" fill="currentColor"/></svg>';
 const CREST = '<svg viewBox="0 0 170 58" aria-hidden="true"><g fill="none" stroke="currentColor"><path d="M18 58C30 16 140 16 152 58"/><path d="M38 58C48 30 122 30 132 58" opacity=".75"/><path d="M85 30v28M68 33l9 25M102 33l-9 25M53 41l20 17M117 41l-20 17" opacity=".55"/></g><circle cx="85" cy="20" r="4.5" fill="currentColor"/><path d="M76 20h-14M94 20h14" stroke="currentColor"/></svg>';
 
@@ -19,7 +19,7 @@ const S = {
   ready: false, authed: false, denied: false, error: '', user: null,
   books: [], readers: {}, entries: {}, comments: [],
   view: 'shelves', who: null, open: null, q: '', genre: 'All', fmt: 'all', sort: 'added', limit: 120, synFull: false,
-  series: '', layout: (() => { try { return localStorage.getItem('rr-layout') || 'covers'; } catch { return 'covers'; } })(),
+  series: '', year: 0, layout: (() => { try { return localStorage.getItem('rr-layout') || 'covers'; } catch { return 'covers'; } })(),
 };
 let IDX = { byBook: {}, cBy: {}, map: new Map() };
 let store = null;
@@ -65,13 +65,13 @@ const bySeries = (a, b) => seriesNum(a) - seriesNum(b) || sortTitle(a.title).loc
 const missingStarter = () => STARTER.filter((b) => !isDup(b.title, b.author));
 
 // A book seen from the side: width from its page count, height varied a little, gilt title down the spine.
-function spine(b, extra = '') {
+function spine(b, extra = '', attrs = '') {
   const p = b.pages || 320;
   const w = Math.round(Math.max(26, Math.min(60, 16 + p / 18)));
   const h = 168 + (hash(b.title) % 36);
   const l = (0.82 + (hash(b.title + 'l') % 40) / 100).toFixed(2);
   const sur = String(b.author || '').split('&')[0].trim().split(' ').pop();
-  return `<button class="spine ${S.open === b.id ? 'sel' : ''}" data-open="${esc(b.id)}" style="--c:${leather(b)};--w:${w}px;--h:${h}px;--l:${l}" title="${esc(b.title)} · ${esc(b.author)}">${extra}<span class="sp-t">${esc(b.title)}</span><span class="sp-a">${esc(sur)}</span></button>`;
+  return `<button class="spine ${S.open === b.id ? 'sel' : ''}" data-open="${esc(b.id)}" style="--c:${leather(b)};--w:${w}px;--h:${h}px;--l:${l}" title="${esc(b.title)} · ${esc(b.author)}"${attrs}>${extra}<span class="sp-t">${esc(b.title)}</span><span class="sp-a">${esc(sur)}</span></button>`;
 }
 function layoutSwitch() {
   return `<span class="seg2" role="group" aria-label="Show books as">${[['covers', 'Covers'], ['spines', 'Spines']].map(([k, l]) => `<button class="${S.layout === k ? 'on' : ''}" data-act="layout" data-v="${k}" aria-pressed="${S.layout === k}">${l}</button>`).join('')}</span>`;
@@ -142,7 +142,7 @@ function render() {
     : !S.authed ? vGate()
     : S.denied ? vDenied()
     : !S.ready ? '<p class="loading">Taking the books down from the shelves…</p>'
-    : { shelves: vShelves, catalogue: vCatalogue, reviews: vReviews, lent: vLent, tools: vTools }[S.view]() + '<p class="foot">' + esc(CONFIG.libraryName) + ' · ' + S.books.length + ' books catalogued</p>';
+    : { shelves: vShelves, catalogue: vCatalogue, stats: vStats, reviews: vReviews, lent: vLent, tools: vTools }[S.view]() + '<p class="foot">' + esc(CONFIG.libraryName) + ' · ' + S.books.length + ' books catalogued</p>';
   if (!setHTML($('#view'), html)) return;
 
   for (const [id, val] of Object.entries(keep)) { const el = document.getElementById(id); if (el && el.value !== val) el.value = val; }
@@ -152,7 +152,7 @@ function render() {
 
 function renderNav() {
   const ok = S.authed && S.ready && !S.denied;
-  const links = [['shelves', 'Bookcase'], ['catalogue', 'Catalogue'], ['reviews', 'Family reviews'], ['lent', 'Lent out'], ['tools', 'Library tools']];
+  const links = [['shelves', 'Bookcase'], ['catalogue', 'Catalogue'], ['stats', 'Challenges'], ['reviews', 'Family reviews'], ['lent', 'Lent out'], ['tools', 'Library tools']];
   setHTML($('#nav'), `<a class="mark" href="#shelves">${esc(CONFIG.libraryName)}</a>` + (ok
     ? `<div class="links">${links.map(([k, l]) => `<a href="#${k}" class="${S.view === k ? 'on' : ''}">${l}</a>`).join('')}</div>
        <div class="navr"><button class="ghost" data-act="add">Add a book</button><button class="mebtn" data-act="profile" aria-label="Your profile">${av(me())}<span>${esc(label(me()))}</span></button></div>`
@@ -192,18 +192,19 @@ function vShelves() {
   const head = `<section class="band tight"><div class="cart slim"><h1>${isMe ? 'My Bookcase' : esc(poss(name)) + ' Bookcase'}</h1>${FLEUR}
     <p>${empty ? 'The catalogue is empty. Start with the family book list, or add your own.' : isMe ? 'Choose what to read next from the ' + S.books.length + ' books already in the house.' : 'What ' + esc(name) + ' is reading, hoping to read, and has finished.'}</p>
     ${empty ? '<div class="plaques"><button class="btn" data-act="starter">Load the ' + STARTER.length + ' books from our book list</button><button class="ghost" data-act="add">Add a book</button></div>'
-      : `<div class="plaques">${plaques}</div><div class="plaques">${layoutSwitch()}${isMe ? '<button class="btn" data-act="picker" data-v="want">Find a book in the house</button>' : ''}${missingStarter().length ? `<button class="ghost" data-act="starter">Import ${missingStarter().length} books from our book list</button>` : ''}</div>`}
+      : `<div class="plaques">${plaques}</div><div class="plaques">${layoutSwitch()}${isMe ? '<button class="btn" data-act="dip">What should I read?</button><button class="ghost" data-act="picker" data-v="want">Find a book in the house</button>' : ''}${missingStarter().length ? `<button class="ghost" data-act="starter">Import ${missingStarter().length} books from our book list</button>` : ''}</div>`}
   </div></section>`;
   const widths = { reading: 150, want: 128, read: 116 };
+  dragOn = isMe && !empty;
   const tiers = SHELVES.map(([k, l]) => {
     const L = shelf(who, k);
     const sp = S.layout === 'spines';
-    const items = L.map(({ b, e }) => (sp ? spine(b, k === 'reading' && b.pages ? `<i class="mark-r" style="--p:${Math.min(100, Math.round(((e.progress || 0) / b.pages) * 100))}%"></i>` : k === 'read' && e.rating ? `<i class="mark-s">${'★'.repeat(e.rating)}</i>` : '') : stand(b, e, widths[k], k))).join('');
+    const items = L.map(({ b, e }) => (sp ? spine(b, k === 'reading' && b.pages ? `<i class="mark-r" style="--p:${Math.min(100, Math.round(((e.progress || 0) / b.pages) * 100))}%"></i>` : k === 'read' && e.rating ? `<i class="mark-s">${'★'.repeat(e.rating)}</i>` : '', dragAttr(b.id)) : stand(b, e, widths[k], k))).join('');
     const slot = isMe ? (sp ? `<button class="slot sps" data-act="picker" data-v="${k}" aria-label="Shelve a book on ${l}"><span>+</span></button>` : `<button class="slot" style="--w:${widths[k]}px" data-act="picker" data-v="${k}"><span>+</span>${k === 'reading' ? 'Start a book' : 'Shelve a book'}</button>`) : '';
     const none = !L.length ? `<p class="empty">${isMe ? { reading: 'Nothing open at the moment.', want: 'Pick the books you mean to get to.', read: 'Finished books gather here, with your stars.' }[k] : 'Nothing on this shelf yet.'}</p>` : '';
-    return `<div class="tier ${sp ? 'sp' : ''}"><div class="row">${items}${slot}${none}</div><div class="plank"><span class="plate"><b>${l}</b><small>${L.length}</small></span></div></div>`;
+    return `<div class="tier ${sp ? 'sp' : ''}"${isMe ? ` data-drop="${k}"` : ''}><div class="row">${items}${slot}${none}</div><div class="plank"><span class="plate"><b>${l}</b><small>${L.length}</small></span></div></div>`;
   }).join('');
-  return head + `<div class="wrap"><main><div class="case"><div class="cornice">${CREST}</div>${tiers}</div>${isMe && !empty ? suggestions() : ''}</main>${aside()}</div>`;
+  return head + `<div class="wrap"><main><div class="case"><div class="cornice">${CREST}</div>${tiers}</div>${isMe && !empty ? '<p class="foot dndhint">Drag a book from one shelf to another to move it.</p>' + suggestions() : ''}</main>${aside()}</div>`;
 }
 
 function stand(b, e, w, k) {
@@ -213,7 +214,7 @@ function stand(b, e, w, k) {
     extra = b.pages ? `<span class="prog" role="img" aria-label="${pct}% read"><i style="width:${pct}%"></i></span><span class="cap">p. ${e.progress || 0} of ${b.pages}</span>` : `<span class="cap">${esc(b.author)}</span>`;
   } else if (k === 'read') extra = e.rating ? `<span class="cap st" aria-label="${e.rating} stars">${stars(e.rating)}</span>` : `<span class="cap">${esc(b.author)}</span>`;
   else extra = `<span class="cap">${b.pages ? b.pages + ' pages' : esc(b.author)}</span>`;
-  return `<button class="stand ${S.open === b.id ? 'sel' : ''}" style="--w:${w}px" data-open="${esc(b.id)}" title="${esc(b.title)}">${cover(b)}${extra}</button>`;
+  return `<button class="stand ${S.open === b.id ? 'sel' : ''}" style="--w:${w}px" data-open="${esc(b.id)}" title="${esc(b.title)}"${dragAttr(b.id)}>${cover(b)}${extra}</button>`;
 }
 
 function suggestions() {
@@ -379,6 +380,7 @@ function vTools() {
   return `<section class="band"><div class="cart"><h1>Library Tools</h1>${FLEUR}<p>Add new arrivals, fill in missing details and keep a backup.</p></div></section>
   <div class="wrap full"><div class="tools">
     <div class="panel"><h2>Add a book</h2><p>Search Open Library by title, author or ISBN and the cover, page count and synopsis come with it.</p><button class="btn" data-act="add">Add a book</button></div>
+    <div class="panel"><h2>Scan barcodes</h2><p>On a phone, point the camera at the barcode on the back of each book. Every scan is looked up and can be added in one go.</p><button class="btn" data-act="scan">Start scanning</button></div>
     <div class="panel"><h2>Add many at once</h2><p>One book per line: <code>Title | Author | Genre | print, ebook, audio</code>. Only the title is required. Covers and synopses are looked up afterwards.</p>
       <form data-form="bulk"><label class="sr" for="bulk">Books to add</label><textarea id="bulk" data-keep rows="7" placeholder="The Name of the Wind | Patrick Rothfuss | Fantasy | print, audio&#10;Sapiens | Yuval Noah Harari | History"></textarea><div class="r"><button class="btn">Add these books</button></div></form></div>
     <div class="panel"><h2>Covers, pages &amp; synopses</h2><p>${missing ? missing + ' books are missing a cover, page count or synopsis.' : 'Every book has its cover, page count and synopsis.'} New books are looked up automatically.</p>
@@ -395,9 +397,9 @@ function openModal(kind, html) {
   modalKind = kind;
   $('#mbox').innerHTML = html;
   $('#modal').hidden = false;
-  const f = $('#mbox').querySelector('[autofocus],input,textarea'); if (f) f.focus();
+  const f = $('#mbox').querySelector('[autofocus]') || $('#mbox').querySelector('input,textarea'); if (f) f.focus();
 }
-function closeModal() { if (modalKind === 'profile-first') return; $('#modal').hidden = true; $('#mbox').innerHTML = ''; modalKind = ''; }
+function closeModal() { if (modalKind === 'profile-first') return; stopScan(); clearTimeout(LD.timer); $('#modal').hidden = true; $('#mbox').innerHTML = ''; modalKind = ''; }
 
 let PK = { status: 'want', q: '' };
 function picker(status) {
@@ -428,7 +430,7 @@ function bookForm(b = {}) {
   const extra = (b.genres || []).filter((x) => !GENRES.includes(x)).join(', ');
   openModal('book', `<h2>${isNew ? 'Add a book' : 'Edit details'}</h2><p class="sub">${isNew ? 'Look it up first to bring in the cover, page count and synopsis.' : esc(b.title)}</p>
   <form class="f" data-form="book" data-id="${esc(b.id || '')}">
-    <div><div class="lk"><label class="sr" for="lkq">Look up</label><input id="lkq" placeholder="Title and author, or ISBN" value="${esc(b.title || '')}"><button type="button" class="btn" data-act="lookup">Look up</button></div><div class="lkres" id="lkres"></div></div>
+    <div><div class="lk"><label class="sr" for="lkq">Look up</label><input id="lkq" placeholder="Title and author, or ISBN" value="${esc(b.title || '')}"><button type="button" class="btn" data-act="lookup">Look up</button><button type="button" class="ghost" data-act="scan" title="Scan the barcode with your camera">Scan</button></div><div class="lkres" id="lkres"></div></div>
     <label>Title<input name="title" required maxlength="280" value="${esc(b.title || '')}"></label>
     <label>Author<input name="author" maxlength="200" value="${esc(b.author || '')}"></label>
     <div class="two"><label>Series<input name="series" value="${esc(b.series || '')}"></label><label>Number<input name="seriesNo" value="${esc(b.seriesNo || '')}"></label></div>
@@ -463,6 +465,246 @@ function confirmModal(text, yes, onYes) {
   openModal('confirm', `<h2>Are you sure?</h2><p class="sub">${text}</p><div class="mact"><button class="ghost" data-act="mclose">Keep it</button><button class="btn" data-act="confirm">${yes}</button></div>`);
 }
 
+/* ---------------- lucky dip ---------------- */
+let LD = { genre: '', len: 'any', pick: null, timer: 0 };
+const LENS = [['any', 'Any length'], ['short', 'Under 300 pages'], ['mid', '300–500 pages'], ['long', 'Over 500 pages']];
+function dipPool() {
+  return S.books.filter((b) => {
+    const st = ent(me(), b.id)?.status;
+    if (st === 'read' || st === 'reading') return false;
+    if (LD.genre && !(b.genres || []).includes(LD.genre)) return false;
+    const p = b.pages || 0;
+    if (LD.len === 'short' && !(p && p < 300)) return false;
+    if (LD.len === 'mid' && !(p >= 300 && p <= 500)) return false;
+    if (LD.len === 'long' && !(p > 500)) return false;
+    return true;
+  });
+}
+function luckyDip() {
+  const gs = GENRES.filter((g) => S.books.some((b) => (b.genres || []).includes(g)));
+  openModal('dip', `<h2>What should I read?</h2><p class="sub">A book you haven’t read yet, pulled at random from the shelves.</p>
+    <div class="dipf"><label class="sr" for="dipg">Genre</label><select id="dipg"><option value="">Any genre</option>${gs.map((g) => `<option ${LD.genre === g ? 'selected' : ''}>${esc(g)}</option>`).join('')}</select>
+      <span class="chk">${LENS.map(([k, l]) => `<button type="button" class="pill ${LD.len === k ? 'on' : ''}" data-act="diplen" data-v="${k}">${l}</button>`).join('')}</span></div>
+    <div id="dipstage" class="dipstage" aria-live="polite"></div>
+    <div class="mact"><button class="ghost" data-act="mclose">Close</button><button class="btn" data-act="dipgo">Pick again</button></div>`);
+  dipSpin();
+}
+function dipSpin() {
+  const stage = $('#dipstage'); if (!stage) return;
+  clearTimeout(LD.timer);
+  const pool = dipPool();
+  if (!pool.length) { stage.innerHTML = '<p class="nores">No unread books match. Try another genre or length.</p>'; return; }
+  const pick = pool[Math.floor(Math.random() * pool.length)];
+  LD.pick = pick.id;
+  const others = pool.filter((b) => b !== pick).sort(() => Math.random() - 0.5).slice(0, 10);
+  const row = [...others.slice(0, 5), pick, ...others.slice(5)];
+  const at = row.indexOf(pick);
+  stage.innerHTML = `<div class="diprow">${row.map((b) => spine(b).replace('data-open=', 'data-x=')).join('')}</div>`;
+  const sp = [...stage.querySelectorAll('.spine')];
+  const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  let i = 0, steps = reduce ? 0 : 16 + at, delay = 60;
+  const tick = () => {
+    sp.forEach((s) => s.classList.remove('lit'));
+    if (steps <= 0) {
+      sp[at].classList.add('pulled');
+      LD.timer = setTimeout(() => dipShow(pick), reduce ? 0 : 650);
+      return;
+    }
+    sp[i % sp.length].classList.add('lit');
+    i++; steps--; delay *= 1.09;
+    LD.timer = setTimeout(tick, delay);
+  };
+  tick();
+}
+function dipShow(b) {
+  const stage = $('#dipstage'); if (!stage) return;
+  const fam = (IDX.byBook[b.id] || []).filter((e) => e.uid !== me() && e.rating && S.readers[e.uid]).map((e) => `${esc(label(e.uid))} ${'★'.repeat(e.rating)}`).join(' · ');
+  stage.innerHTML = `<div class="dipres">${cover(b, 'L')}<div><h3>${esc(b.title)}</h3><p class="by">${esc(b.author)}${b.pages ? ' · ' + b.pages + ' pages' : ''}${b.series ? ' · ' + esc(b.series) + (b.seriesNo ? ' ' + esc(b.seriesNo) : '') : ''}</p>
+    ${fam ? `<p class="fam">${fam}</p>` : ''}${b.synopsis ? `<p class="syn clip">${esc(b.synopsis)}</p>` : ''}
+    <div class="r"><button class="btn" data-act="dipset" data-v="reading">Start reading</button><button class="ghost" data-act="dipset" data-v="want">Put on Want to Read</button><button class="link" data-act="dipopen">Open its card</button></div></div></div>`;
+}
+
+/* ---------------- challenges & stats ---------------- */
+const dayKey = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+function streakNow(days) {
+  const set = new Set(days || []); const d = new Date(); let n = 0;
+  if (!set.has(dayKey(d))) { d.setDate(d.getDate() - 1); if (!set.has(dayKey(d))) return 0; }
+  while (set.has(dayKey(d))) { n++; d.setDate(d.getDate() - 1); }
+  return n;
+}
+function streakBest(days) {
+  const L = [...new Set(days || [])].sort(); let best = 0, run1 = 0, prev = null;
+  for (const k of L) {
+    const t = new Date(k + 'T12:00:00').getTime();
+    run1 = prev && Math.round((t - prev) / 86400000) === 1 ? run1 + 1 : 1;
+    best = Math.max(best, run1); prev = t;
+  }
+  return best;
+}
+function touchDay() {
+  const r = S.readers[me()]; if (!r) return;
+  const k = dayKey(new Date()); const days = r.days || [];
+  if (!days.includes(k)) run(store.saveProfile({ days: [...days, k].slice(-400) }));
+}
+function ring(n, goal) {
+  const r = 52, c = 2 * Math.PI * r, p = goal ? Math.min(1, n / goal) : 0;
+  return `<svg class="ring" viewBox="0 0 120 120" role="img" aria-label="${n} ${goal ? 'of ' + goal + ' ' : ''}books"><circle cx="60" cy="60" r="${r}" class="rbg"/><circle cx="60" cy="60" r="${r}" class="rfg" stroke-dasharray="${(c * p).toFixed(1)} ${c.toFixed(1)}" transform="rotate(-90 60 60)"/><text x="60" y="62" class="rn">${n}</text><text x="60" y="82" class="rg">${goal ? 'of ' + goal : 'books'}</text></svg>`;
+}
+function vStats() {
+  const now = new Date(); const year = S.year || now.getFullYear();
+  const dayOfYear = year === now.getFullYear() ? Math.ceil((now - new Date(year, 0, 1)) / 86400000) : 365;
+  const done = (uid) => Object.values(S.entries).filter((e) => e.uid === uid && e.status === 'read' && IDX.map.has(e.bookId) && e.finishedAt && new Date(e.finishedAt).getFullYear() === year).sort((a, b) => b.finishedAt - a.finishedAt);
+  const rs = readers().sort((a, b) => (b.id === me()) - (a.id === me()));
+  const fam = rs.map((r) => done(r.id)).flat();
+  const famPages = fam.reduce((a, e) => a + (book(e.bookId).pages || 0), 0);
+  const panel = (r) => {
+    const D = done(r.id);
+    const goal = +(r.goals?.[year] || 0);
+    const pages = D.reduce((a, e) => a + (book(e.bookId).pages || 0), 0);
+    const reading = Object.values(S.entries).filter((e) => e.uid === r.id && e.status === 'reading' && IDX.map.has(e.bookId));
+    const allRead = Object.values(S.entries).filter((e) => e.uid === r.id && e.status === 'read' && IDX.map.has(e.bookId));
+    const rated = allRead.filter((e) => e.rating);
+    const gc = {}; for (const e of allRead) for (const g of book(e.bookId).genres || []) gc[g] = (gc[g] || 0) + 1;
+    const top = Object.entries(gc).sort((a, b) => b[1] - a[1]).slice(0, 5);
+    const max = top[0]?.[1] || 1;
+    const longest = allRead.map((e) => book(e.bookId)).sort((a, b) => (b.pages || 0) - (a.pages || 0))[0];
+    const pace = goal ? Math.round((goal * dayOfYear) / 365) : 0;
+    const paceTxt = !goal ? '' : D.length >= goal ? 'Goal reached!' : D.length >= pace ? 'On track' : `${pace - D.length} behind pace`;
+    const isMe = r.id === me();
+    return `<div class="spanel" style="--rc:${safeCol(r.colour)}"><header>${av(r.id)}<h2>${isMe ? 'You' : esc(r.label)}</h2>${paceTxt ? `<span class="pace">${paceTxt}</span>` : ''}</header>
+      <div class="sgrid">${ring(D.length, goal)}<dl>
+        <dt>Pages finished</dt><dd>${pages.toLocaleString()}</dd>
+        <dt>Reading now</dt><dd>${reading.length}</dd>
+        <dt>Streak</dt><dd>${streakNow(r.days)} day${streakNow(r.days) === 1 ? '' : 's'} <small>(best ${streakBest(r.days)})</small></dd>
+        <dt>Average stars</dt><dd>${rated.length ? (rated.reduce((a, e) => a + e.rating, 0) / rated.length).toFixed(1) : '–'}</dd>
+        ${longest ? `<dt>Longest read</dt><dd>${esc(longest.title)}${longest.pages ? ' <small>(' + longest.pages + ' pp)</small>' : ''}</dd>` : ''}
+      </dl></div>
+      ${isMe && year >= now.getFullYear() ? `<form class="goalf" data-form="goal"><label for="goal-in">My goal for ${year}</label><input id="goal-in" data-keep type="number" min="1" max="999" inputmode="numeric" value="${goal || ''}" placeholder="24"><span>books</span><button class="ghost">Set goal</button></form>` : ''}
+      ${top.length ? `<div class="rub">Favourite genres</div>${top.map(([g, n]) => `<div class="gbar"><span>${esc(g)}</span><i style="width:${Math.round((n / max) * 100)}%"></i><b>${n}</b></div>`).join('')}` : ''}
+      <div class="rub">Finished in ${year}</div>${D.length ? `<div class="fin">${D.slice(0, 18).map((e) => `<button class="mini2" data-open="${esc(e.bookId)}" title="${esc(book(e.bookId).title)}">${cover(book(e.bookId), 'S')}</button>`).join('')}</div>` : '<p class="empty">Nothing finished yet this year.</p>'}
+    </div>`;
+  };
+  return `<section class="band tight"><div class="cart slim"><h1>Reading Challenges</h1>${FLEUR}
+    <div class="plaques"><button class="ghost" data-act="year" data-v="-1" aria-label="Previous year">‹</button><b class="yr">${year}</b><button class="ghost" data-act="year" data-v="1" aria-label="Next year" ${year >= now.getFullYear() ? 'disabled' : ''}>›</button></div>
+    <div class="famstat"><div><b>${fam.length}</b>books finished by the family</div><div><b>${famPages.toLocaleString()}</b>pages</div><div><b>${Object.values(S.entries).filter((e) => e.status === 'reading').length}</b>books open right now</div></div></div></section>
+    <div class="wrap"><main><div class="stats">${rs.map(panel).join('')}</div><p class="foot">Streaks count the days you update a page number, start a book or finish one.</p></main>${aside()}</div>`;
+}
+
+/* ---------------- drag between shelves ---------------- */
+let dragOn = false, dragId = null, dragPending = false;
+const dragAttr = (id) => (dragOn ? ` draggable="true" data-drag="${esc(id)}"` : '');
+document.addEventListener('dragstart', (ev) => {
+  const d = ev.target.closest?.('[data-drag]'); if (!d) return;
+  dragId = d.dataset.drag;
+  ev.dataTransfer.effectAllowed = 'move';
+  try { ev.dataTransfer.setData('text/plain', dragId); } catch {}
+  d.classList.add('dragging');
+  document.body.classList.add('dnd');
+});
+const endDrag = () => {
+  dragId = null; document.body.classList.remove('dnd');
+  document.querySelectorAll('.dragging,.over').forEach((x) => x.classList.remove('dragging', 'over'));
+  if (dragPending) { dragPending = false; render(); }
+};
+document.addEventListener('dragend', endDrag);
+document.addEventListener('dragover', (ev) => {
+  const z = ev.target.closest?.('[data-drop]'); if (!z || !dragId) return;
+  ev.preventDefault(); ev.dataTransfer.dropEffect = 'move';
+  document.querySelectorAll('.over').forEach((x) => x !== z && x.classList.remove('over'));
+  z.classList.add('over');
+});
+document.addEventListener('dragleave', (ev) => { const z = ev.target.closest?.('[data-drop]'); if (z && !z.contains(ev.relatedTarget)) z.classList.remove('over'); });
+document.addEventListener('drop', (ev) => {
+  const z = ev.target.closest?.('[data-drop]'); if (!z || !dragId) return;
+  ev.preventDefault();
+  const id = dragId, st = z.dataset.drop, cur = ent(me(), id)?.status || '';
+  endDrag();
+  if (cur === st) return;
+  setEntry(id, { status: st });
+  toast(st ? `Moved to ${SHELF_NAME[st]}.` : 'Taken off your shelves.');
+});
+
+/* ---------------- barcode scanning ---------------- */
+const ZXING = 'https://cdn.jsdelivr.net/npm/@zxing/library@0.21.3/umd/index.min.js';
+let scanStop = null;
+const isbnOf = (code) => { const c = String(code).replace(/[^0-9Xx]/g, ''); return /^97[89]\d{10}$/.test(c) || /^\d{9}[\dXx]$/.test(c) ? c : ''; };
+function loadScript(src) {
+  return new Promise((ok, no) => { if (window.ZXing) return ok(); const s = document.createElement('script'); s.src = src; s.onload = ok; s.onerror = () => no(new Error('Scanner library failed to load')); document.head.appendChild(s); });
+}
+async function startScan(video, onCode) {
+  stopScan();
+  if (!navigator.mediaDevices?.getUserMedia) throw new Error('This browser can’t use the camera. Type the ISBN instead.');
+  if ('BarcodeDetector' in window) {
+    const fm = (await BarcodeDetector.getSupportedFormats?.().catch(() => [])) || [];
+    if (fm.includes('ean_13')) {
+      const det = new BarcodeDetector({ formats: ['ean_13', 'ean_8', 'upc_a'] });
+      const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' }, audio: false });
+      video.srcObject = stream; await video.play();
+      let on = true;
+      const tick = async () => { if (!on) return; try { const r = await det.detect(video); if (r[0]) onCode(r[0].rawValue); } catch {} setTimeout(tick, 250); };
+      tick();
+      scanStop = () => { on = false; stream.getTracks().forEach((t) => t.stop()); };
+      return;
+    }
+  }
+  await loadScript(ZXING);
+  const Z = window.ZXing;
+  const hints = new Map(); hints.set(Z.DecodeHintType.POSSIBLE_FORMATS, [Z.BarcodeFormat.EAN_13, Z.BarcodeFormat.EAN_8, Z.BarcodeFormat.UPC_A]);
+  const reader = new Z.BrowserMultiFormatReader(hints);
+  await reader.decodeFromConstraints({ video: { facingMode: 'environment' } }, video, (res) => { if (res) onCode(res.getText()); });
+  scanStop = () => reader.reset();
+}
+function stopScan() { if (scanStop) { try { scanStop(); } catch {} scanStop = null; } }
+function guessGenres(subjects) {
+  const low = (subjects || []).join(' ').toLowerCase(); const out = [];
+  for (const g of GENRES) { const k = g.toLowerCase().split(/[ &']/)[0]; if (k.length > 3 && low.includes(k)) out.push(g); }
+  if (/juvenile|children/.test(low) && !out.includes("Children's")) out.push("Children's");
+  if (/young adult/.test(low) && !out.includes('Young adult')) out.push('Young adult');
+  return out.slice(0, 3);
+}
+
+// Scan many: each barcode is looked up and listed; add them one by one or all at once.
+let SCN = [];
+function scanModal() {
+  SCN = [];
+  openModal('scan', `<h2>Scan books</h2><p class="sub">Point the camera at the barcode on the back of each book. Each one is looked up and listed below.</p>
+    <div class="scanbox"><video id="scanv" playsinline muted></video><span class="aim"></span><p id="scanmsg" class="warn">Starting the camera…</p></div>
+    <form class="lk" data-form="isbn"><label class="sr" for="isbnin">ISBN</label><input id="isbnin" inputmode="numeric" placeholder="Or type an ISBN" autocomplete="off"><button class="ghost">Add</button></form>
+    <div class="lkres" id="scanres"></div>
+    <div class="mact"><button class="ghost" data-act="mclose" autofocus>Done</button><button class="btn" data-act="scanall" id="scanall" disabled>Add all new books</button></div>`);
+  startScan($('#scanv'), onScanCode).then(() => { const m = $('#scanmsg'); if (m) m.textContent = 'Hold a barcode inside the frame.'; })
+    .catch((e) => { const m = $('#scanmsg'); if (m) m.textContent = (e.name === 'NotAllowedError' ? 'Camera permission was refused.' : e.message || 'Camera unavailable.') + ' You can type ISBNs below.'; });
+}
+async function onScanCode(code) {
+  const isbn = isbnOf(code);
+  if (!isbn || SCN.some((x) => x.isbn === isbn)) return;
+  navigator.vibrate?.(60);
+  const item = { isbn, state: 'looking' };
+  SCN.unshift(item); drawScan();
+  try {
+    const h = (await olSearch(isbn, 1))[0];
+    if (!h) { item.state = 'none'; return drawScan(); }
+    Object.assign(item, { hit: h, state: isDup(h.title, h.author) || S.books.some((b) => b.isbn === isbn) ? 'have' : 'new' });
+  } catch { item.state = 'none'; }
+  drawScan();
+}
+function drawScan() {
+  const box = $('#scanres'); if (!box) return;
+  box.innerHTML = SCN.map((x, i) => x.state === 'looking' ? `<div class="hit"><span></span><span><b>${esc(x.isbn)}</b><small>Looking it up…</small></span></div>`
+    : x.state === 'none' ? `<div class="hit"><span></span><span><b>${esc(x.isbn)}</b><small>Not found on Open Library. Add it by hand with “Add a book”.</small></span></div>`
+    : `<div class="hit">${cover(x.hit, 'S')}<span><b>${esc(x.hit.title)}</b><small>${esc(x.hit.author)}${x.hit.pages ? ' · ' + x.hit.pages + ' pages' : ''}</small></span>
+      <span class="acts2">${x.state === 'have' ? '<small>Already catalogued</small>' : x.state === 'added' ? '<small>Added ✓</small>' : `<button data-act="scanadd" data-i="${i}">Add</button>`}</span></div>`).join('');
+  const b = $('#scanall'); if (b) b.disabled = !SCN.some((x) => x.state === 'new');
+}
+const fromHit = (h, isbn) => ({ title: h.title, author: h.author, genres: guessGenres(h.subjects), series: '', seriesNo: '', copies: 1, tags: [],
+  formats: { print: true, ebook: false, audio: false }, olKey: h.olKey, coverId: h.coverId || 0, pages: h.pages || 0, year: h.year || 0, isbn });
+async function scanAdd(list) {
+  if (!list.length) return;
+  await run(store.addMany(list.map((x) => fromHit(x.hit, x.isbn))), list.length === 1 ? 'Added to the catalogue.' : list.length + ' books added.');
+  list.forEach((x) => { x.state = 'added'; }); drawScan();
+  setTimeout(() => enrichLoop(false), 500);
+}
+
 /* ---------------- actions ---------------- */
 async function setEntry(bid, patch) {
   const cur = ent(me(), bid) || {};
@@ -472,6 +714,7 @@ async function setEntry(bid, patch) {
     if (p.status === 'read') { p.finishedAt = Date.now(); const b = book(bid); if (b?.pages) p.progress = b.pages; }
   }
   await run(store.saveEntry(bid, p));
+  if (p.status === 'reading' || p.status === 'read' || 'progress' in p) touchDay();
 }
 const clean = (o) => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined));
 const isDup = (t, a, skip) => S.books.find((b) => b.id !== skip && sortTitle(b.title) === sortTitle(t) && String(b.author || '').toLowerCase() === String(a || '').toLowerCase());
@@ -606,6 +849,15 @@ async function act(name, el) {
       await run(store.addMany(list), list.length + ' books added from the book list. Covers and synopses will follow.');
       return;
     }
+    case 'dip': return luckyDip();
+    case 'diplen': LD.len = el.dataset.v; document.querySelectorAll('[data-act=diplen]').forEach((x) => x.classList.toggle('on', x === el)); return dipSpin();
+    case 'dipgo': return dipSpin();
+    case 'dipset': { const bid = LD.pick, v = el.dataset.v; closeModal(); S.open = bid; await setEntry(bid, { status: v }); toast(v === 'reading' ? 'Happy reading!' : 'Added to Want to Read.'); return render(); }
+    case 'dipopen': { const bid = LD.pick; closeModal(); S.open = bid; S.synFull = false; return render(); }
+    case 'year': S.year = (S.year || new Date().getFullYear()) + +el.dataset.v; return render();
+    case 'scan': closeModal(); return scanModal();
+    case 'scanadd': return scanAdd([SCN[+el.dataset.i]].filter((x) => x?.state === 'new'));
+    case 'scanall': return scanAdd(SCN.filter((x) => x.state === 'new'));
     case 'demoreset': return confirmModal('Reset the demo to its starting books? Changes made in this browser will be lost.', 'Reset', () => { S.open = null; store.reset(); });
   }
 }
@@ -667,6 +919,16 @@ async function submit(kind, form) {
     if (!tags.includes(v)) return run(store.saveBook(id, { tags: [...tags, v] }));
     return;
   }
+  if (kind === 'goal') {
+    const n = Math.max(0, Math.min(999, parseInt(form.querySelector('input').value, 10) || 0));
+    const y = S.year || new Date().getFullYear();
+    return run(store.saveProfile({ goals: { ...(S.readers[me()]?.goals || {}), [y]: n } }), n ? `Goal set: ${n} books in ${y}.` : 'Goal cleared.');
+  }
+  if (kind === 'isbn') {
+    const i = $('#isbnin'); const v = i.value; i.value = '';
+    if (!isbnOf(v)) return toast('That doesn’t look like an ISBN (10 or 13 digits).');
+    return onScanCode(v);
+  }
   if (kind === 'bulk') {
     const list = parseBulk($('#bulk').value);
     if (!list.length) return toast('Nothing new to add (empty lines and books already catalogued are skipped).');
@@ -722,6 +984,7 @@ document.addEventListener('input', (ev) => {
 });
 document.addEventListener('change', (ev) => {
   if (ev.target.id === 'sort') { S.sort = ev.target.value; render(); }
+  if (ev.target.id === 'dipg') { LD.genre = ev.target.value; dipSpin(); }
   if (ev.target.id === 'demowho') { S.who = null; S.open = null; store.switchUser(ev.target.value); }
 });
 document.addEventListener('keydown', (ev) => {

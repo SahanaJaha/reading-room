@@ -9,6 +9,10 @@ Until Firebase is connected (below), the site runs in **demo mode**. Demo mode k
 ## What it does
 
 - **Bookcase (home):** your Reading, Want to Read and Read shelves, with page progress and star ratings. You can switch to Dad's or Sister's bookcase to see theirs. Use "Find a book in the house" or the + slot on any shelf to place a book from the catalogue.
+- **What should I read?** A lucky dip that runs a light along the shelf and pulls out a random unread book. You can narrow it by genre or length.
+- **Drag and drop:** on a computer, drag books between your Reading, Want to Read and Read shelves.
+- **Challenges:** a yearly book goal for each reader, with a progress ring, a pace check, pages read, reading streaks, favourite genres and the year's finished books.
+- **Barcode scanning:** in Library tools (or *Scan* in Add a book), point a phone camera at the barcode on the back of a book; every scan is looked up and can be added in one go. You can also type ISBNs.
 - **Covers or spines:** switch any shelf between front covers and a spines-only view, where books stand like a real bookcase with the title and author on the spine. Each series is bound in its own matching colour.
 - **Catalogue:** every book, searchable by title, author, series or `#tag`. You can filter by genre and format (print, ebook, audiobook) and sort by title, author, series order, family rating or length. Each series stacks into one bundle; open it to see the books in reading order and how many you've read.
 - **Catalogue card:**
